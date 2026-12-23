@@ -1,13 +1,13 @@
 streamlit
-tensorflow
-transformers
+tensorflow-cpu
+tf-keras
 torch
+transformers
 safetensors
+accelerate
 numpy
 pandas
 scikit-learn
-matplotlib
-seaborn
 nltk
 emoji
 contractions

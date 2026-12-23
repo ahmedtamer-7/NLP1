@@ -8,6 +8,9 @@ from typing import Dict, List, Tuple
 
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
+os.environ["USE_TF"] = "0"
+os.environ["USE_TORCH"] = "1"
+os.environ["TRANSFORMERS_NO_TF"] = "1"
 
 import contractions
 import emoji
@@ -15,14 +18,9 @@ import nltk
 import numpy as np
 import pandas as pd
 import streamlit as st
-import tensorflow as tf
-import torch
 from nltk.corpus import stopwords
 from nltk.stem import WordNetLemmatizer
 from nltk.tokenize import word_tokenize
-from tensorflow.keras.preprocessing.sequence import pad_sequences
-from tensorflow.keras.preprocessing.text import tokenizer_from_json
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 BASE_DIR = Path(__file__).resolve().parent
 SAVED_MODELS_DIR = BASE_DIR / "saved_models"
@@ -41,6 +39,46 @@ MODEL_OPTIONS = [
     "BiLSTM (Deep Learning)",
     "Simple RNN (Baseline)",
 ]
+
+
+def _is_git_lfs_pointer(file_path: Path) -> bool:
+    if not file_path.exists() or file_path.stat().st_size > 1024:
+        return False
+    try:
+        header = file_path.read_bytes()[:64]
+        return b"git-lfs.github.com/spec/v1" in header
+    except OSError:
+        return False
+
+
+def _import_tokenizer_from_json():
+    try:
+        from tensorflow.keras.preprocessing.text import tokenizer_from_json
+        return tokenizer_from_json
+    except ImportError:
+        pass
+    try:
+        from tf_keras.preprocessing.text import tokenizer_from_json
+        return tokenizer_from_json
+    except ImportError:
+        pass
+    from keras.src.legacy.preprocessing.text import tokenizer_from_json
+    return tokenizer_from_json
+
+
+def _import_pad_sequences():
+    try:
+        from tensorflow.keras.preprocessing.sequence import pad_sequences
+        return pad_sequences
+    except ImportError:
+        pass
+    try:
+        from tensorflow.keras.utils import pad_sequences
+        return pad_sequences
+    except ImportError:
+        pass
+    from tf_keras.preprocessing.sequence import pad_sequences
+    return pad_sequences
 
 
 @st.cache_resource
@@ -96,6 +134,8 @@ def load_shared_config() -> Tuple[Dict, List[str]]:
     classes = config.get("classes")
     label_encoder_path = SAVED_MODELS_DIR / "label_encoder.pkl"
     if not classes and label_encoder_path.exists():
+        if _is_git_lfs_pointer(label_encoder_path):
+            raise RuntimeError("label_encoder.pkl is a Git LFS pointer, not binary weights.")
         with open(label_encoder_path, "rb") as f:
             label_encoder = pickle.load(f)
             classes = [str(c) for c in label_encoder.classes_]
@@ -112,10 +152,13 @@ def load_keras_tokenizer():
     pkl_path = SAVED_MODELS_DIR / "keras_tokenizer.pkl"
 
     if json_path.exists():
+        tokenizer_from_json = _import_tokenizer_from_json()
         with open(json_path, "r", encoding="utf-8") as f:
             return tokenizer_from_json(f.read())
 
     if pkl_path.exists():
+        if _is_git_lfs_pointer(pkl_path):
+            raise RuntimeError("keras_tokenizer.pkl is a Git LFS pointer, not binary data.")
         with open(pkl_path, "rb") as f:
             return pickle.load(f)
 
@@ -124,16 +167,29 @@ def load_keras_tokenizer():
 
 @st.cache_resource
 def load_keras_model(model_filename: str):
+    import tensorflow as tf
+
     model_path = SAVED_MODELS_DIR / model_filename
     if not model_path.exists():
         raise FileNotFoundError(f"Missing Keras model file: {model_path}")
+    if _is_git_lfs_pointer(model_path):
+        raise RuntimeError(f"{model_filename} is a Git LFS pointer, not model weights.")
+
     return tf.keras.models.load_model(str(model_path), compile=False)
 
 
 @st.cache_resource
 def load_transformer_bundle():
+    import torch
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
     if not BERT_MODEL_DIR.exists():
         raise FileNotFoundError(f"Missing transformer model directory: {BERT_MODEL_DIR}")
+
+    for weight_name in ("model.safetensors", "pytorch_model.bin"):
+        weight_path = BERT_MODEL_DIR / weight_name
+        if _is_git_lfs_pointer(weight_path):
+            raise RuntimeError(f"{weight_name} is a Git LFS pointer, not actual model weights.")
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     tokenizer = AutoTokenizer.from_pretrained(str(BERT_MODEL_DIR))
@@ -151,6 +207,8 @@ def predict_with_keras(
     stop_words: set,
     lemmatizer: WordNetLemmatizer,
 ) -> Tuple[str, float, Dict[str, float], str]:
+    pad_sequences = _import_pad_sequences()
+
     cleaned_text = preprocess_for_rnn(text, stop_words, lemmatizer)
     if not cleaned_text:
         raise ValueError("Input text contains no valid sentiment tokens after preprocessing.")
@@ -183,6 +241,8 @@ def predict_with_transformer(
     config: Dict,
     classes: List[str],
 ) -> Tuple[str, float, Dict[str, float], str]:
+    import torch
+
     cleaned_text = preprocess_for_bert(text)
     if not cleaned_text:
         raise ValueError("Input text is empty after light normalization.")
@@ -205,8 +265,11 @@ def predict_with_transformer(
 
     pred_idx = int(np.argmax(probs))
     id2label = getattr(model.config, "id2label", None)
-    if id2label and pred_idx in id2label:
-        ordered_classes = [id2label[i] for i in range(len(probs))]
+    if isinstance(id2label, dict) and len(id2label) == len(probs):
+        ordered_classes = [
+            str(id2label.get(i, id2label.get(str(i), classes[i])))
+            for i in range(len(probs))
+        ]
     else:
         ordered_classes = classes
 
