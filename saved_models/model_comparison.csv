@@ -1,0 +1,4 @@
+Model,Accuracy,Precision (Weighted),Recall (Weighted),F1-Score (Weighted),F1-Score (Macro)
+DistilBERT,0.9024,0.9026,0.9024,0.9019,0.8946
+BiLSTM,0.8349,0.8361,0.8349,0.8333,0.8201
+Simple RNN,0.7403,0.7376,0.7403,0.7386,0.7084

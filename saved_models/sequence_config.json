@@ -1,0 +1,13 @@
+{
+    "max_len": 50,
+    "vocab_size": 20000,
+    "oov_token": "<OOV>",
+    "padding": "post",
+    "truncating": "post",
+    "bert_max_len": 128,
+    "classes": [
+        "Negative",
+        "Neutral",
+        "Positive"
+    ]
+}

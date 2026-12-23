@@ -1,0 +1,13 @@
+streamlit
+tensorflow
+transformers
+torch
+safetensors
+numpy
+pandas
+scikit-learn
+matplotlib
+seaborn
+nltk
+emoji
+contractions
